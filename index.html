@@ -72,6 +72,18 @@ header p{margin:6px 0 0;max-width:70ch}
   <h2 class="vh">Zoek het kruispunt</h2>
   <form id="sform" class="srch"><input type="text" id="addr" aria-label="Adres" placeholder="Straat en gemeente"><button type="submit">Zoeken</button></form>
   <ul id="results"></ul>
+  <div class="row">
+    <label class="f" style="margin:0">Kaartachtergrond
+      <select id="tiles" style="min-height:44px;border:1.5px solid var(--line);border-radius:8px;padding:0 10px;background:var(--bg)">
+        <option value="osm">OpenStreetMap</option>
+        <option value="carto">CARTO Voyager (gratis sleutel)</option>
+        <option value="none">Geen achtergrond (alleen wegen)</option>
+      </select>
+    </label>
+    <label class="f" id="ckeyRow" style="margin:0;flex:1" hidden>CARTO-sleutel (aan te vragen op carto.com/basemaps)
+      <input type="text" id="ckey" autocomplete="off" spellcheck="false">
+    </label>
+  </div>
   <div id="map"></div>
   <div class="row"><button id="scanView" class="mbtn">Kruispunten in dit kaartbeeld zoeken</button></div>
   <p id="mmsg" class="hint" aria-live="polite">Zoek een adres, of verschuif de kaart en tik op het kruispunt.</p>
@@ -125,7 +137,7 @@ dialog a{color:inherit;font-weight:600}
     <div class="bar">
       <button class="pri" id="exp">Afbeelding maken</button>
       <button id="undo" disabled>Ongedaan maken</button>
-      <button id="restart">Nieuw kruispunt</button>
+      <button id="restart">Nieuw project</button>
     </div>
     <p id="msg" aria-live="polite"></p>
   </div>
@@ -183,6 +195,12 @@ dialog a{color:inherit;font-weight:600}
   <img id="png" alt="Stromendiagram als afbeelding">
   <p class="hint">Je kunt de afbeelding ook ingedrukt houden of er met rechts op klikken om ze op te slaan.</p>
   <div class="row"><button id="dpng">PNG downloaden</button><button id="dsvg">SVG downloaden</button><button id="csvg">SVG-code kopiëren</button><button id="close">Sluiten</button></div>
+</dialog>
+
+<dialog id="rdlg">
+  <h2 style="font-size:22px;margin-bottom:10px">Nieuw project beginnen?</h2>
+  <p class="hint" style="margin-top:0">Je huidige kruispunt en telling worden uit deze browser gewist. Download eerst het projectbestand als je ze later nog nodig hebt; je kunt het terugladen via Importeren.</p>
+  <div class="row"><button id="rdl">Project downloaden</button><button id="rgo" style="background:#c0262d;color:#fff;border-color:#c0262d">Wissen en opnieuw beginnen</button><button id="rno">Annuleren</button></div>
 </dialog>
 
 <script>
@@ -460,8 +478,22 @@ function show(v){
   window.scrollTo(0,0);
 }
 $('goMap').addEventListener('click',()=>show('map'));
-$('goDraw').addEventListener('click',()=>{show('edit');if(!hist.length&&!S.loc)msg('Kies het aantal takken en sleep ze naar de juiste richting. De telling hieronder is een voorbeeld.')});
-$('restart').addEventListener('click',()=>show('start'));
+$('goDraw').addEventListener('click',()=>{
+  if(S.loc){push();delete S.loc;renderAll();save()}
+  show('edit');
+  if(!hist.length)msg(S.m.flat().some(x=>num(x)>0)?'Kies het aantal takken en sleep ze naar de juiste richting. De telling is een voorbeeld.':'Kies het aantal takken, sleep ze naar de juiste richting en vul de telling in. Wil je eerst zien hoe het werkt? Klik op "Voorbeeld laden".');
+});
+function blank(){return{title:'',sub:'',unit:'mvt',W:90,snap:true,nums:true,
+  arms:[0,1,2,3].map(i=>({name:defName(i,4),a:norm(-90+i*90)})),m:[0,1,2,3].map(()=>[0,0,0,0])}}
+$('restart').addEventListener('click',()=>$('rdlg').showModal());
+$('rno').addEventListener('click',()=>$('rdlg').close());
+$('rdl').addEventListener('click',()=>saveFile(fname('json'),new Blob([JSON.stringify(S,null,1)],{type:'application/json'})));
+$('rgo').addEventListener('click',()=>{
+  try{localStorage.removeItem(KEY)}catch(e){}
+  S=blank();hist=[];pending=null;$('undo').disabled=true;
+  $('addr').value='';$('results').innerHTML='';if(candLayer)candLayer.clearLayers();
+  renderAll();msg('');$('rdlg').close();show('start');
+});
 $('toMap').addEventListener('click',()=>show('map'));
 $('mapBack').addEventListener('click',()=>show('start'));
 
@@ -471,16 +503,34 @@ const EPS=['https://overpass-api.de/api/interpreter','https://overpass.kumi.syst
 const HW='motorway|trunk|primary|secondary|tertiary|unclassified|residential|living_street|road|motorway_link|trunk_link|primary_link|secondary_link|tertiary_link';
 const HWN={motorway:'Autosnelweg',trunk:'Autoweg',primary:'Hoofdweg',secondary:'Secundaire weg',tertiary:'Lokale weg',residential:'Woonstraat',living_street:'Woonerf'};
 const BLOCK='De kaart en het opzoeken van adressen hebben toegang tot OpenStreetMap nodig, en die wordt hier geblokkeerd. In de voorvertoning in Claude kan dat niet; op je eigen website (bv. GitHub Pages) werkt het wel. Kies intussen "Zelf tekenen".';
-let map=null,candLayer=null,addrLabel='',mapP=null;
+let map=null,candLayer=null,addrLabel='',mapP=null,tileLayer=null;
+const OSMA='© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>-bijdragers';
+function tilePrefs(){try{return JSON.parse(localStorage.getItem('kps-tiles'))||{}}catch(e){return{}}}
+{const p=tilePrefs();if(p.src)$('tiles').value=p.src;if(p.key)$('ckey').value=p.key;$('ckeyRow').hidden=$('tiles').value!=='carto'}
+function setTiles(){
+  const p={src:$('tiles').value,key:$('ckey').value.trim()};
+  try{localStorage.setItem('kps-tiles',JSON.stringify(p))}catch(e){}
+  $('ckeyRow').hidden=p.src!=='carto';
+  if(!map)return;
+  if(tileLayer){map.removeLayer(tileLayer);tileLayer=null}
+  let errs=0;
+  if(p.src==='osm')tileLayer=L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,maxNativeZoom:19,referrerPolicy:'strict-origin-when-cross-origin',attribution:OSMA});
+  else if(p.src==='carto'){
+    if(!p.key)mmsg('Vul je gratis CARTO-sleutel in, anders toont de kaart een watermerk.');
+    tileLayer=L.tileLayer('https://basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}.png'+(p.key?'?key='+encodeURIComponent(p.key):''),{maxZoom:20,attribution:OSMA+', © <a href="https://carto.com/attributions">CARTO</a>'});
+  }
+  if(tileLayer)tileLayer.on('tileerror',()=>{if(++errs===4)mmsg('De kaartachtergrond laadt niet. Kies "Geen achtergrond": de wegen worden dan zelf getekend na het zoeken.')}).addTo(map);
+}
+$('tiles').addEventListener('change',setTiles);
+$('ckey').addEventListener('change',setTiles);
 const mmsg=t=>{$('mmsg').textContent=t};
 function loadJS(src){return new Promise((ok,ko)=>{const s=document.createElement('script');s.src=src;s.onload=ok;s.onerror=ko;document.head.appendChild(s)})}
 function ensureMap(){
   return mapP||(mapP=(async()=>{
     if(!window.L){const l=document.createElement('link');l.rel='stylesheet';l.href=LCSS;document.head.appendChild(l);await loadJS(LJS)}
-    map=L.map('map').setView(S.loc?[S.loc.lat,S.loc.lon]:[50.85,4.4],S.loc?18:8);
-    let errs=0;
-    L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>-bijdragers'})
-      .on('tileerror',()=>{if(++errs===4)mmsg(BLOCK)}).addTo(map);
+    map=L.map('map',{maxZoom:20}).setView(S.loc?[S.loc.lat,S.loc.lon]:[50.85,4.4],S.loc?18:8);
+    map.attributionControl.addAttribution(OSMA);
+    setTiles();
     candLayer=L.layerGroup().addTo(map);
     map.on('click',e=>{if(map.getZoom()<15){map.setView(e.latlng,17);mmsg('Ingezoomd. Tik nu op het kruispunt.');return}findAround(e.latlng.lat,e.latlng.lng,90,true)});
     return map;
@@ -528,6 +578,11 @@ async function findAround(lat,lon,r,auto){
   let data;
   try{data=await overpass(lat,lon,r)}catch(e){mmsg(e.blocked?BLOCK:'Het opzoeken van de wegen lukte niet. Probeer het zo opnieuw.');return}
   const cands=analyse(data);candLayer.clearLayers();
+  const NN=new Map();for(const e of data.elements||[])if(e.type==='node')NN.set(e.id,[e.lat,e.lon]);
+  for(const w of data.elements||[])if(w.type==='way'&&w.nodes){
+    const ll=w.nodes.map(id=>NN.get(id)).filter(Boolean);
+    if(ll.length>1)L.polyline(ll,{color:'#4a4a4a',weight:5,opacity:.55,interactive:false}).addTo(candLayer);
+  }
   if(!cands.length){mmsg('Hier vond ik geen kruispunt met 3 tot 8 takken. Tik iets verder of zoom uit en zoek opnieuw.');return}
   for(const c of cands)L.circleMarker([c.lat,c.lon],{radius:9,color:'#0b0b0b',weight:2.5,fillColor:'#b8f5d0',fillOpacity:1,bubblingMouseEvents:false})
     .bindTooltip([...new Set(baseNames(c))].join(' / ')+' ('+c.arms.length+' takken)').on('click',()=>pick(c)).addTo(candLayer);
@@ -569,7 +624,7 @@ $('scanView').addEventListener('click',async()=>{
 
 function start(d){
   const fromHot=d&&valid(d.S)?clean(d.S):null,ls=loadLS();
-  S=fromHot||ls||sample();
+  S=fromHot||ls||blank();
   renderAll();save();
   show(fromHot||ls?'edit':'start');
   window.claude?.hot?.snapshot?.(()=>({S}));
