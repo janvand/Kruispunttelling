@@ -1,0 +1,582 @@
+<!DOCTYPE html>
+<html lang="nl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Kruispuntstromen</title>
+<meta name="claude:search" content="Webtool die verkeerstellingen op een kruispunt als stromendiagram toont. Je zoekt een adres en kiest het kruispunt op een OpenStreetMap-kaart, of je kiest zelf 3 tot 8 takken en sleept hun richting tot de vorm overeenkomt met het echte kruispunt en vult per beweging de aantallen in, of importeert een CSV- of Excel-bestand. Gekleurde banden met een breedte naar intensiteit, exporteerbaar als afbeelding. Vergelijkbaar met een kruispuntdiagram of Sankey-diagram voor verkeerskundigen.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600&family=Space+Grotesk:wght@700&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#0b0b0b);--ink:light-dark(#0b0b0b,#f2f2f2);--mute:light-dark(#5c5c5c,#a8a8a8);--line:light-dark(#e3e3e3,#2a2a2a);--panel:light-dark(#f4f4f4,#171717);--mint:#b8f5d0}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,sans-serif;overflow-x:clip}
+h1,h2{font-family:"Space Grotesk",Inter,sans-serif;line-height:1.05;margin:0}
+button,input,select,textarea{font:inherit;font-size:16px;color:inherit}
+button{min-height:44px;padding:0 16px;border-radius:10px;border:1.5px solid currentColor;background:transparent;cursor:pointer;font-weight:600}
+button:disabled{opacity:.4;cursor:default}
+button:focus-visible,input:focus-visible,textarea:focus-visible,[data-h]:focus-visible{outline:3px solid #22b56a;outline-offset:2px}
+input[type=text],input[type=number],textarea{min-height:44px;border:1.5px solid var(--line);border-radius:8px;padding:0 10px;background:var(--bg);width:100%}
+.scroll{overflow-x:auto}
+[hidden]{display:none!important}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<style>
+header{background:var(--mint);color:#0b0b0b;padding:18px max(16px,calc((100% - 1240px)/2))}
+header h1{font-size:clamp(30px,5vw,44px)}
+header p{margin:6px 0 0;max-width:70ch}
+</style>
+<header>
+  <h1>Kruispuntstromen</h1>
+  <p>Kies een kruispunt op de kaart of teken het zelf, en voeg je telling toe. Het stromendiagram tekent mee.</p>
+</header>
+
+<style>
+.wrap{max-width:1272px;margin:0 auto;padding:16px}
+.vh{font-size:clamp(24px,3.5vw,32px);margin:8px 0 14px}
+.choices{display:grid;gap:16px;grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr))}
+.choice{display:grid;gap:8px;text-align:start;padding:20px;border-radius:16px;border:1.5px solid var(--line);background:var(--panel);color:var(--ink);align-content:start;font-weight:400}
+.choice:hover{border-color:var(--ink)}
+.choice svg{width:100%;height:120px;border-radius:10px;background:var(--bg)}
+.choice b{font-family:"Space Grotesk",Inter,sans-serif;font-size:24px;line-height:1.1}
+.choice span{color:var(--mute)}
+.srch{display:flex;gap:8px}
+.srch input{flex:1}
+.srch button,.mbtn{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+#results{list-style:none;margin:8px 0 0;padding:0;display:grid;gap:6px}
+#results button{width:100%;text-align:start;font-weight:400;border-color:var(--line);padding:8px 12px}
+#map{height:min(62vh,560px);border-radius:16px;border:1px solid var(--line);margin-top:12px;background:var(--panel);z-index:0}
+#mmsg{min-height:1.5em}
+</style>
+<section id="vStart" class="wrap">
+  <h2 class="vh">Hoe wil je beginnen?</h2>
+  <div class="choices">
+    <button class="choice" id="goMap">
+      <svg viewBox="0 0 300 120" aria-hidden="true"><g stroke="#cfcfcf" stroke-width="10" fill="none"><path d="M0 70 L300 55"/><path d="M140 0 L160 120"/><path d="M150 62 L300 120"/></g><circle cx="152" cy="62" r="13" fill="#b8f5d0" stroke="#0b0b0b" stroke-width="4"/></svg>
+      <b>Kruispunt op de kaart kiezen</b>
+      <span>Zoek een adres, tik op het kruispunt en de takken worden met hun straatnamen en hoeken overgenomen uit OpenStreetMap.</span>
+    </button>
+    <button class="choice" id="goDraw">
+      <svg viewBox="0 0 300 120" aria-hidden="true"><g stroke-width="14" fill="none" stroke-linecap="round"><path d="M150 60 L150 8" stroke="#2563eb"/><path d="M150 60 L238 84" stroke="#e11d48"/><path d="M150 60 L70 100" stroke="#059669"/></g><circle cx="150" cy="8" r="8" fill="#2563eb"/><circle cx="238" cy="84" r="8" fill="#e11d48"/><circle cx="70" cy="100" r="8" fill="#059669"/></svg>
+      <b>Zelf tekenen</b>
+      <span>Kies het aantal takken en sleep ze naar de juiste richting. Handig voor een ontwerp of als het kruispunt niet op de kaart staat.</span>
+    </button>
+  </div>
+</section>
+
+<section id="vMap" class="wrap" hidden>
+  <button id="mapBack">← Terug</button>
+  <h2 class="vh">Zoek het kruispunt</h2>
+  <form id="sform" class="srch"><input type="text" id="addr" aria-label="Adres" placeholder="Straat en gemeente"><button type="submit">Zoeken</button></form>
+  <ul id="results"></ul>
+  <div id="map"></div>
+  <div class="row"><button id="scanView" class="mbtn">Kruispunten in dit kaartbeeld zoeken</button></div>
+  <p id="mmsg" class="hint" aria-live="polite">Zoek een adres, of verschuif de kaart en tik op het kruispunt.</p>
+</section>
+
+<style>
+main{max-width:1272px;margin:0 auto;padding:16px;display:grid;gap:20px;grid-template-columns:minmax(0,1fr)}
+@media(min-width:980px){main{grid-template-columns:minmax(0,1.35fr) minmax(0,1fr);align-items:start}#stage{position:sticky;top:12px}}
+#stage{background:#fff;color:#0b0b0b;border-radius:16px;border:1px solid var(--line);overflow:hidden;position:relative}
+#svg{display:block;width:100%;height:auto;touch-action:none;user-select:none;-webkit-user-select:none}
+#svg [data-f]{transition:opacity .15s}
+#svg.hl [data-f]:not(.on){opacity:.12}
+#svg [data-h]{cursor:grab}
+#tip{position:absolute;pointer-events:none;background:#0b0b0b;color:#fff;padding:6px 10px;border-radius:8px;font-size:14px;display:none;white-space:nowrap}
+.bar{display:flex;flex-wrap:wrap;gap:8px;padding:12px;border-top:1px solid #e3e3e3;background:#fafafa}
+.bar .pri{background:#0b0b0b;color:#fff;border-color:#0b0b0b}
+#panel{display:grid;gap:16px}
+.card{border:1px solid var(--line);border-radius:14px;padding:16px}
+.card h2{font-size:21px;margin-bottom:10px}
+.hint{color:var(--mute);font-size:14px;margin:8px 0 0}
+.seg{display:flex;flex-wrap:wrap;gap:6px}
+.seg button{min-width:48px;padding:0 12px}
+.seg button[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.arm{display:grid;grid-template-columns:14px minmax(0,1fr) 92px;gap:10px;align-items:center;margin-top:8px}
+.arm label{font-size:13px;color:var(--mute)}
+.sw{width:14px;height:14px;border-radius:4px;display:inline-block}
+table{border-collapse:collapse;font-size:14px;min-width:max-content}
+th,td{padding:3px;text-align:center;white-space:nowrap}
+th{font-weight:600}
+th.rh{text-align:start;padding-inline-end:8px}
+#mat input{width:74px;text-align:right;min-height:40px;padding:0 8px}
+td.d input{background:var(--panel)}
+.tot{color:var(--mute);font-variant-numeric:tabular-nums;padding-inline:8px}
+.row{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px;align-items:center}
+label.ck{display:flex;gap:10px;align-items:center;min-height:44px}
+label.ck input{width:22px;height:22px;accent-color:#22b56a}
+.f{display:grid;gap:4px;margin-top:10px;font-size:14px;color:var(--mute)}
+.f input{color:var(--ink)}
+input[type=range]{width:100%;accent-color:#22b56a;min-height:44px}
+textarea{min-height:110px;padding:8px 10px;font-size:13px;font-family:ui-monospace,monospace}
+#msg{min-height:1.5em;font-size:14px;margin:0;padding:0 12px 12px;background:#fafafa;color:#3a3a3a}
+dialog{border:0;border-radius:16px;padding:16px;width:min(720px,94vw);background:var(--bg);color:var(--ink)}
+dialog::backdrop{background:#0008}
+dialog img{width:100%;border:1px solid var(--line);border-radius:10px;background:#fff;display:block}
+dialog a{color:inherit;font-weight:600}
+</style>
+<main id="vEdit" hidden>
+  <div id="stage">
+    <svg id="svg" viewBox="-580 -560 1160 1100" role="img" aria-label="Stromendiagram van het kruispunt"></svg>
+    <div id="tip"></div>
+    <div class="bar">
+      <button class="pri" id="exp">Afbeelding maken</button>
+      <button id="undo" disabled>Ongedaan maken</button>
+      <button id="restart">Nieuw kruispunt</button>
+    </div>
+    <p id="msg" aria-live="polite"></p>
+  </div>
+
+  <div id="panel">
+    <section class="card" id="locCard" hidden>
+      <h2>Locatie</h2>
+      <p id="locTxt" style="margin:0"></p>
+      <div class="row"><button id="toMap">Ander kruispunt op de kaart</button></div>
+    </section>
+    <section class="card">
+      <h2>Takken</h2>
+      <div class="seg" id="seg" role="group" aria-label="Aantal takken"></div>
+      <div id="armlist"></div>
+      <p class="hint">Sleep het bolletje aan het eind van een tak, of tik een kompasrichting in (0° = noord, 90° = oost).</p>
+    </section>
+
+    <section class="card">
+      <h2>Telling</h2>
+      <div class="scroll"><table id="mat"></table></div>
+      <p class="hint">Rij = van welke tak het verkeer komt, kolom = naar welke tak het rijdt. Grijze vakken zijn keerbewegingen.</p>
+      <div class="row"><button id="clear">Telling wissen</button><button id="demo">Voorbeeld laden</button></div>
+    </section>
+
+    <section class="card">
+      <h2>Importeren</h2>
+      <label class="f">CSV-, Excel- of projectbestand (.json)
+        <input type="file" id="file" accept=".csv,.txt,.xlsx,.xls,.json">
+      </label>
+      <p class="hint">Twee formaten werken: een matrix (eerste rij en kolom zijn de taknamen) of een lijst met de kolommen <b>van</b>, <b>naar</b> en <b>aantal</b>. Dubbele regels (bv. per kwartier) worden opgeteld. Bij hetzelfde aantal takken blijven je hoeken behouden.</p>
+      <div class="row"><button id="tpl">CSV-sjabloon kopiëren</button></div>
+    </section>
+
+    <section class="card">
+      <h2>Weergave</h2>
+      <label class="f">Titel<input type="text" id="title"></label>
+      <label class="f">Ondertitel (periode, datum)<input type="text" id="sub"></label>
+      <label class="f">Eenheid<input type="text" id="unit"></label>
+      <label class="f">Breedte van de banden<input type="range" id="W" min="40" max="150" step="5"></label>
+      <label class="ck"><input type="checkbox" id="snap"> Richting afronden op 5°</label>
+      <label class="ck"><input type="checkbox" id="nums"> Aantallen in de banden tonen</label>
+    </section>
+
+    <section class="card">
+      <h2>Project bewaren</h2>
+      <p class="hint" style="margin-top:0">Je werk blijft in deze browser bewaard. Om het te delen of later terug te laden: kopieer de projecttekst en plak die hier opnieuw.</p>
+      <textarea id="json" aria-label="Projecttekst"></textarea>
+      <div class="row"><button id="jdl">Projectbestand downloaden</button><button id="jcopy">Project kopiëren</button><button id="jload">Laden uit tekst</button></div>
+    </section>
+  </div>
+</main>
+
+<dialog id="dlg">
+  <h2 style="font-size:22px;margin-bottom:10px">Afbeelding</h2>
+  <img id="png" alt="Stromendiagram als afbeelding">
+  <p class="hint">Je kunt de afbeelding ook ingedrukt houden of er met rechts op klikken om ze op te slaan.</p>
+  <div class="row"><button id="dpng">PNG downloaden</button><button id="dsvg">SVG downloaden</button><button id="csvg">SVG-code kopiëren</button><button id="close">Sluiten</button></div>
+</dialog>
+
+<script>
+{
+const PAL=['#2563eb','#e11d48','#059669','#d97706','#7c3aed','#0891b2','#db2777','#4d7c0f'];
+const KEY='kruispuntstromen-v1',LET='ABCDEFGH',TAU=Math.PI*2;
+const $=id=>document.getElementById(id);
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const fmt=x=>Math.round(x).toLocaleString('nl-BE');
+const norm=a=>{a=((a%360)+360)%360;return a>180?a-360:a};
+const brg=a=>Math.round(((a+90)%360+360)%360)%360;
+const angDist=(a,b)=>{const d=Math.abs(norm(a-b));return d};
+const num=x=>{const v=parseFloat(String(x??'').replace(/\s/g,'').replace(',','.'));return isFinite(v)&&v>0?v:0};
+const defName=(i,n)=>n===4?['Noord','Oost','Zuid','West'][i]:'Tak '+LET[i];
+const svg=$('svg'),tip=$('tip'),stage=$('stage');
+let S,hist=[],drag=-1,pending=null;
+
+function sample(){return{title:'Voorbeeldkruispunt',sub:'Avondspits 16:00–17:00',unit:'mvt',W:90,snap:true,nums:true,
+  arms:[{name:'Noord',a:-80},{name:'Oost',a:10},{name:'Zuid',a:100},{name:'West',a:185}],
+  m:[[0,210,420,95],[160,0,180,330],[390,140,0,120],[80,360,150,0]]}}
+function valid(s){return s&&Array.isArray(s.arms)&&s.arms.length>=3&&s.arms.length<=8&&Array.isArray(s.m)&&s.m.length===s.arms.length&&s.m.every(r=>Array.isArray(r)&&r.length===s.arms.length)}
+function clean(s){return Object.assign({title:'',sub:'',unit:'mvt',W:90,snap:true,nums:true},s)}
+function loadLS(){try{const s=JSON.parse(localStorage.getItem(KEY));return valid(s)?clean(s):null}catch(e){return null}}
+function save(){try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}$('json').value=JSON.stringify(S)}
+function msg(t){$('msg').textContent=t}
+function push(){hist.push(JSON.stringify(S));if(hist.length>60)hist.shift();$('undo').disabled=false}
+function undo(){if(!hist.length)return;S=JSON.parse(hist.pop());$('undo').disabled=!hist.length;renderAll();save();msg('Laatste wijziging ongedaan gemaakt.')}
+
+/* ---------- diagram ---------- */
+function geom(){
+  const n=S.arms.length,W=+S.W||90,gap=5;
+  const D=S.arms.map(o=>{const t=o.a*Math.PI/180,dx=Math.cos(t),dy=Math.sin(t);return{t,dx,dy,rx:dy,ry:-dx}});
+  const v=(i,j)=>num(S.m[i][j]);
+  const inT=Array(n).fill(0),outT=Array(n).fill(0);let tot=0;
+  for(let i=0;i<n;i++)for(let j=0;j<n;j++){const x=v(i,j);inT[i]+=x;outT[j]+=x;tot+=x}
+  return{n,W,gap,D,v,inT,outT,tot};
+}
+function draw(){
+  const {n,W,gap,D,v,inT,outT,tot}=geom();
+  const R1=310,mx=Math.max(1,...inT,...outT),s=W/mx,R0=Math.max(80,(W+gap)*1.25),K=R0*.62;
+  const md=x=>((x%TAU)+TAU)%TAU,sl={};
+  for(let i=0;i<n;i++){
+    const js=[];for(let j=0;j<n;j++)if(v(i,j)>0)js.push(j);
+    js.sort((x,y)=>md(D[x].t-D[i].t)-md(D[y].t-D[i].t));
+    let o=gap;for(const j of js){const w=v(i,j)*s;sl[i+'-'+j]={a0:o,a1:o+w};o+=w}
+  }
+  for(let j=0;j<n;j++){
+    const is=[];for(let i=0;i<n;i++)if(v(i,j)>0)is.push(i);
+    const k=i=>i===j?TAU:md(D[i].t-D[j].t);
+    is.sort((x,y)=>k(y)-k(x));
+    let o=gap;for(const i of is){const w=v(i,j)*s,q=sl[i+'-'+j];q.b0=o;q.b1=o+w;o+=w}
+  }
+  const P=(i,a,r)=>[D[i].dx*r+D[i].rx*a,D[i].dy*r+D[i].ry*a];
+  const Q=(j,b,r)=>[D[j].dx*r-D[j].rx*b,D[j].dy*r-D[j].ry*b];
+  const back=(p,i)=>[p[0]-D[i].dx*K,p[1]-D[i].dy*K];
+  const f=p=>p[0].toFixed(1)+','+p[1].toFixed(1);
+  const hw=W+gap+12,FONT='font-family="Inter, Arial, sans-serif"';
+  let road='',lines='',flows='',nums='',labs='',hand='';
+  for(let i=0;i<n;i++){
+    road+=`<polygon points="${[P(i,hw,0),P(i,hw,R1+6),P(i,-hw,R1+6),P(i,-hw,0)].map(f).join(' ')}" fill="#ececec"/>`;
+    const l0=P(i,0,R0),l1=P(i,0,R1+6);
+    lines+=`<line x1="${l0[0].toFixed(1)}" y1="${l0[1].toFixed(1)}" x2="${l1[0].toFixed(1)}" y2="${l1[1].toFixed(1)}" stroke="#fff" stroke-width="2.5" stroke-dasharray="12 9"/>`;
+  }
+  road+=`<circle r="${R0.toFixed(1)}" fill="#ececec"/>`;
+  for(let i=0;i<n;i++)for(let j=0;j<n;j++){
+    const q=sl[i+'-'+j];if(!q)continue;
+    const p0=P(i,q.a0,R1),p1=P(i,q.a0,R0),q0=Q(j,q.b0,R0),q1=Q(j,q.b0,R1),q2=Q(j,q.b1,R1),q3=Q(j,q.b1,R0),p2=P(i,q.a1,R0),p3=P(i,q.a1,R1);
+    flows+=`<path data-f="${i}-${j}" d="M${f(p0)}L${f(p1)}C${f(back(p1,i))} ${f(back(q0,j))} ${f(q0)}L${f(q1)}L${f(q2)}L${f(q3)}C${f(back(q3,j))} ${f(back(p2,i))} ${f(p2)}L${f(p3)}Z" fill="${PAL[i]}" fill-opacity=".8" stroke="#fff" stroke-width=".8"/>`;
+    const w=q.a1-q.a0;
+    if(S.nums&&w>=10){
+      const c=P(i,(q.a0+q.a1)/2,R0+(R1-R0)*.56);let r=((S.arms[i].a%360)+360)%360;if(r>90&&r<=270)r-=180;
+      nums+=`<text x="${c[0].toFixed(1)}" y="${c[1].toFixed(1)}" transform="rotate(${r.toFixed(1)} ${c[0].toFixed(1)} ${c[1].toFixed(1)})" text-anchor="middle" dominant-baseline="central" font-size="${Math.min(14,w*.72).toFixed(1)}" font-weight="600" fill="#fff" pointer-events="none" ${FONT}>${fmt(v(i,j))}</text>`;
+    }
+  }
+  for(let i=0;i<n;i++){
+    const d=D[i],L=R1+60,lx=d.dx*L,ly=d.dy*L;
+    const anc=d.dx>.35?'start':d.dx<-.35?'end':'middle';
+    let y1,y2;if(d.dy<-.45){y1=ly-18;y2=ly+4}else if(d.dy>.45){y1=ly+16;y2=ly+38}else{y1=ly-4;y2=ly+18}
+    labs+=`<text x="${lx.toFixed(1)}" y="${y1.toFixed(1)}" text-anchor="${anc}" font-size="23" font-weight="700" fill="${PAL[i]}" font-family="Space Grotesk, Inter, Arial, sans-serif">${esc(S.arms[i].name)}</text>`
+         +`<text x="${lx.toFixed(1)}" y="${y2.toFixed(1)}" text-anchor="${anc}" font-size="15" fill="#555" ${FONT}>in ${fmt(inT[i])} · uit ${fmt(outT[i])}</text>`;
+    const h=P(i,0,R1+30),h0=P(i,0,R1+6);
+    hand+=`<g data-h="${i}" tabindex="0" role="slider" aria-label="Richting van ${esc(S.arms[i].name)}" aria-valuemin="0" aria-valuemax="359" aria-valuenow="${brg(S.arms[i].a)}"><line x1="${h0[0].toFixed(1)}" y1="${h0[1].toFixed(1)}" x2="${h[0].toFixed(1)}" y2="${h[1].toFixed(1)}" stroke="${PAL[i]}" stroke-width="3"/><circle cx="${h[0].toFixed(1)}" cy="${h[1].toFixed(1)}" r="26" fill="transparent"/><circle cx="${h[0].toFixed(1)}" cy="${h[1].toFixed(1)}" r="16" fill="${PAL[i]}" stroke="#fff" stroke-width="4"/><circle cx="${h[0].toFixed(1)}" cy="${h[1].toFixed(1)}" r="5" fill="#fff"/></g>`;
+  }
+  const head=`<text x="-555" y="-522" font-size="28" font-weight="700" fill="#0b0b0b" font-family="Space Grotesk, Inter, Arial, sans-serif">${esc(S.title||'Kruispunt')}</text>`
+    +`<text x="-555" y="-494" font-size="16" fill="#555" ${FONT}>${S.sub?esc(S.sub)+' · ':''}totaal ${fmt(tot)} ${esc(S.unit)}</text>`;
+  const attr=S.loc?`<text x="-555" y="528" font-size="13" fill="#888" ${FONT}>Ligging naar kaartdata © OpenStreetMap-bijdragers</text>`:'';
+  svg.innerHTML=`<rect x="-580" y="-560" width="1160" height="1100" fill="#fff"/>`+head+road+lines+flows+nums+labs+attr+hand;
+}
+
+/* ---------- controls ---------- */
+function renderControls(){
+  const n=S.arms.length;
+  $('seg').innerHTML=[3,4,5,6,7,8].map(k=>`<button data-n="${k}" aria-pressed="${k===n}">${k}</button>`).join('');
+  $('armlist').innerHTML=S.arms.map((o,i)=>`<div class="arm"><span class="sw" style="background:${PAL[i]}"></span>
+    <input type="text" id="name${i}" aria-label="Naam tak ${i+1}" value="${esc(o.name)}">
+    <input type="number" id="dir${i}" aria-label="Richting tak ${i+1} in graden" min="0" max="359" step="1" inputmode="numeric" value="${brg(o.a)}"></div>`).join('');
+  $('mat').innerHTML=`<thead><tr><th class="rh">van ↓ naar →</th>${S.arms.map((o,j)=>`<th data-nm="${j}" style="color:${PAL[j]}">${esc(o.name)}</th>`).join('')}<th class="tot">totaal</th></tr></thead><tbody>`
+    +S.arms.map((o,i)=>`<tr><th class="rh" data-nm="${i}" style="color:${PAL[i]}">${esc(o.name)}</th>${S.arms.map((_,j)=>`<td class="${i===j?'d':''}"><input type="number" id="c${i}-${j}" min="0" step="1" inputmode="numeric" aria-label="Van ${esc(o.name)} naar ${esc(S.arms[j].name)}" value="${num(S.m[i][j])||''}" placeholder="0"></td>`).join('')}<td class="tot" id="rt${i}"></td></tr>`).join('')
+    +`</tbody><tfoot><tr><th class="rh tot">totaal</th>${S.arms.map((_,j)=>`<td class="tot" id="ct${j}"></td>`).join('')}<td class="tot" id="gt"></td></tr></tfoot>`;
+  $('locCard').hidden=!S.loc;if(S.loc)$('locTxt').textContent=S.loc.label;
+  $('title').value=S.title;$('sub').value=S.sub;$('unit').value=S.unit;$('W').value=S.W;$('snap').checked=!!S.snap;$('nums').checked=!!S.nums;
+  totals();
+}
+function totals(){
+  const {n,inT,outT,tot}=geom();
+  for(let i=0;i<n;i++){$('rt'+i).textContent=fmt(inT[i]);$('ct'+i).textContent=fmt(outT[i])}
+  $('gt').textContent=fmt(tot);
+}
+function renderAll(){renderControls();draw();$('json').value=JSON.stringify(S)}
+function syncDir(i){const e=$('dir'+i);if(e&&document.activeElement!==e)e.value=brg(S.arms[i].a)}
+function fits(i,a){return S.arms.every((o,k)=>k===i||angDist(o.a,a)>=14)}
+
+function setN(n){
+  if(n===S.arms.length)return;push();
+  const arms=[],m=[];
+  for(let i=0;i<n;i++){arms.push({name:S.arms[i]?.name||defName(i,n),a:norm(-90+i*360/n)});m.push([]);for(let j=0;j<n;j++)m[i][j]=num(S.m[i]?.[j])}
+  S.arms=arms;S.m=m;renderAll();save();msg(n+' takken, gelijk verdeeld. Sleep ze nu naar de echte richting.');
+}
+
+/* ---------- import ---------- */
+function parseCSV(t){
+  const lines=t.replace(/^\uFEFF/,'').split(/\r?\n/).filter(l=>l.trim());
+  if(!lines.length)return[];
+  const first=lines[0],delim=[';','\t',','].sort((a,b)=>first.split(b).length-first.split(a).length)[0];
+  return lines.map(l=>{const out=[];let cur='',q=false;for(let k=0;k<l.length;k++){const c=l[k];if(q){if(c==='"'&&l[k+1]==='"'){cur+='"';k++}else if(c==='"')q=false;else cur+=c}else if(c==='"')q=true;else if(c===delim){out.push(cur);cur=''}else cur+=c}out.push(cur);return out});
+}
+function fromRows(rows){
+  rows=rows.map(r=>r.map(c=>String(c??'').trim())).filter(r=>r.some(c=>c));
+  if(!rows.length)throw Error('Het bestand is leeg.');
+  const h=rows[0].map(c=>c.toLowerCase());
+  const iv=h.findIndex(c=>/^(van|from|herkomst|origin)$/.test(c)),it=h.findIndex(c=>/^(naar|to|bestemming|destination)$/.test(c));
+  let names=[],m;
+  if(iv>=0&&it>=0){
+    let ia=h.findIndex((c,k)=>k!==iv&&k!==it&&/aantal|intensiteit|count|totaal|mvt|pae|volume/.test(c));
+    if(ia<0)ia=h.findIndex((c,k)=>k!==iv&&k!==it);
+    const recs=rows.slice(1).filter(r=>r[iv]&&r[it]);
+    for(const r of recs)for(const x of[r[iv],r[it]])if(!names.includes(x))names.push(x);
+    m=names.map(()=>names.map(()=>0));
+    for(const r of recs)m[names.indexOf(r[iv])][names.indexOf(r[it])]+=num(r[ia]);
+  }else{
+    names=rows[0].slice(1).filter(Boolean);
+    m=names.map((_,i)=>names.map((_,j)=>num(rows[i+1]?.[j+1])));
+  }
+  if(names.length<3||names.length>8)throw Error('Er zijn '+names.length+' takken gevonden. Dit werkt met 3 tot 8 takken.');
+  return{names,m};
+}
+function applyImport(r,src){
+  push();const same=r.names.length===S.arms.length;
+  S.arms=r.names.map((nm,i)=>({name:nm,a:same?S.arms[i].a:norm(-90+i*360/r.names.length)}));
+  S.m=r.m;renderAll();save();
+  const cnt=r.m.flat().filter(x=>x>0).length;
+  msg(`${cnt} bewegingen ingelezen uit ${src}.`+(same?' De hoeken van je takken zijn behouden.':' Sleep de takken naar de juiste richting.'));
+}
+let xlsxP=null;
+function loadXLSX(){return xlsxP||(xlsxP=new Promise((ok,ko)=>{const s=document.createElement('script');s.src='https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js';s.onload=ok;s.onerror=()=>{xlsxP=null;ko(Error('Excel-lezer kon niet laden.'))};document.head.appendChild(s)}))}
+async function onFile(file){
+  try{
+    if(/\.json$/i.test(file.name)){loadJSON(await file.text());return}
+    if(/\.xlsx?$/i.test(file.name)){
+      msg('Excel-bestand lezen…');await loadXLSX();
+      const wb=XLSX.read(await file.arrayBuffer(),{type:'array'});
+      applyImport(fromRows(XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]],{header:1,defval:''})),file.name);return;
+    }
+    applyImport(fromRows(parseCSV(await file.text())),file.name);
+  }catch(e){msg('Importeren lukte niet: '+e.message)}
+}
+function loadJSON(t){
+  let s;try{s=JSON.parse(t)}catch(e){msg('Dit is geen geldige projecttekst.');return}
+  if(!valid(s)){msg('Deze projecttekst heeft geen geldige takken of telling.');return}
+  push();S=clean(s);S.m=S.m.map(r=>r.map(num));S.arms=S.arms.map((o,i)=>({name:String(o.name??defName(i,S.arms.length)),a:norm(+o.a||0)}));
+  renderAll();save();msg('Project geladen.');
+}
+async function copy(t,ok){try{await navigator.clipboard.writeText(t);msg(ok)}catch(e){msg('Kopiëren werd geweigerd door de browser.')}}
+function csvTemplate(){
+  const q=x=>/[;"\n]/.test(x)?'"'+x.replace(/"/g,'""')+'"':x;
+  return [['van \\ naar',...S.arms.map(o=>o.name)],...S.arms.map((o,i)=>[o.name,...S.m[i].map(x=>String(num(x)))])].map(r=>r.map(q).join(';')).join('\n');
+}
+
+/* ---------- export ---------- */
+function svgString(){
+  const c=svg.cloneNode(true);c.querySelectorAll('[data-h]').forEach(x=>x.remove());
+  c.querySelectorAll('.on').forEach(x=>x.classList.remove('on'));c.removeAttribute('class');
+  c.setAttribute('xmlns','http://www.w3.org/2000/svg');c.setAttribute('width','1740');c.setAttribute('height','1650');
+  return new XMLSerializer().serializeToString(c);
+}
+function exportImg(){
+  hl(null);const str=svgString(),url='data:image/svg+xml;charset=utf-8,'+encodeURIComponent(str);
+  lastSVG=str;lastPNG=null;
+  const img=new Image();img.onload=()=>{const cv=document.createElement('canvas');cv.width=1740;cv.height=1650;const x=cv.getContext('2d');x.fillStyle='#fff';x.fillRect(0,0,cv.width,cv.height);x.drawImage(img,0,0);$('png').src=cv.toDataURL('image/png');cv.toBlob(b=>{lastPNG=b},'image/png')};
+  img.src=url;$('dlg').showModal();
+}
+let lastSVG='',lastPNG=null,dlP=null;
+const fname=ext=>(S.title||'kruispunt').replace(/[^\p{L}\p{N} _-]/gu,'').trim().replace(/\s+/g,'-').toLowerCase()+'.'+ext;
+async function saveFile(name,blob){
+  try{dlP=dlP||(window.claude?.use?window.claude.use('downloads'):Promise.resolve(null));const dl=await dlP;
+    if(dl){await dl.save({filename:name,data:blob});msg(name+' opgeslagen.');return}}catch(e){msg('Downloaden werd niet uitgevoerd.');return}
+  const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=name;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),4000);
+}
+
+/* ---------- interaction ---------- */
+function hl(t,e){
+  svg.querySelectorAll('.on').forEach(x=>x.classList.remove('on'));
+  if(!t){svg.classList.remove('hl');tip.style.display='none';return}
+  t.classList.add('on');svg.classList.add('hl');
+  const[i,j]=t.dataset.f.split('-').map(Number),g=geom(),val=g.v(i,j);
+  tip.textContent=`${S.arms[i].name} → ${i===j?'keert':S.arms[j].name}: ${fmt(val)} ${S.unit} (${Math.round(val/Math.max(1,g.inT[i])*100)}%)`;
+  const r=stage.getBoundingClientRect();tip.style.display='block';
+  tip.style.left=Math.max(4,Math.min(e.clientX-r.left+12,r.width-tip.offsetWidth-6))+'px';
+  tip.style.top=Math.max(4,e.clientY-r.top-44)+'px';
+}
+function svgPt(e){const m=svg.getScreenCTM().inverse();return new DOMPoint(e.clientX,e.clientY).matrixTransform(m)}
+svg.addEventListener('pointerdown',e=>{
+  const h=e.target.closest('[data-h]');
+  if(h){e.preventDefault();drag=+h.dataset.h;push();hl(null);return}
+  if(e.pointerType!=='mouse')hl(e.target.closest('[data-f]'),e);
+});
+svg.addEventListener('pointermove',e=>{if(drag<0&&e.pointerType==='mouse')hl(e.target.closest('[data-f]'),e)});
+svg.addEventListener('pointerleave',e=>{if(e.pointerType==='mouse')hl(null)});
+addEventListener('pointermove',e=>{
+  if(drag<0)return;const p=svgPt(e);let a=Math.atan2(p.y,p.x)*180/Math.PI;
+  if(S.snap)a=Math.round(a/5)*5;a=norm(a);
+  if(fits(drag,a)&&a!==S.arms[drag].a){S.arms[drag].a=a;draw();syncDir(drag)}
+});
+addEventListener('pointerup',()=>{if(drag>=0){drag=-1;save()}});
+addEventListener('pointercancel',()=>{drag=-1});
+svg.addEventListener('keydown',e=>{
+  const h=e.target.closest('[data-h]');if(!h)return;const i=+h.dataset.h;
+  const st=e.key==='ArrowRight'||e.key==='ArrowDown'?5:e.key==='ArrowLeft'||e.key==='ArrowUp'?-5:0;if(!st)return;
+  e.preventDefault();const a=norm(S.arms[i].a+st);
+  if(fits(i,a)){push();S.arms[i].a=a;draw();syncDir(i);save();svg.querySelector(`[data-h="${i}"]`).focus()}
+});
+
+const panel=$('panel');
+panel.addEventListener('focusin',e=>{if(e.target.matches('input[type=text],input[type=number],textarea'))pending=JSON.stringify(S)});
+function takePending(){if(pending){hist.push(pending);if(hist.length>60)hist.shift();$('undo').disabled=false;pending=null}}
+panel.addEventListener('input',e=>{
+  const t=e.target,id=t.id;
+  if(id==='json'||id==='file')return;
+  if(t.type==='text'||t.type==='number')takePending();
+  if(id.startsWith('c')&&id.includes('-')){const[i,j]=id.slice(1).split('-').map(Number);S.m[i][j]=num(t.value);totals();draw()}
+  else if(id.startsWith('name')){const i=+id.slice(4);S.arms[i].name=t.value;document.querySelectorAll(`[data-nm="${i}"]`).forEach(x=>x.textContent=t.value);draw()}
+  else if(id.startsWith('dir')){const i=+id.slice(3),b=parseFloat(t.value);if(!isFinite(b))return;const a=norm(b-90);if(fits(i,a)){S.arms[i].a=a;draw();msg('')}else msg('Die richting ligt te dicht bij een andere tak.')}
+  else if(id==='title'||id==='sub'||id==='unit'){S[id]=t.value;draw()}
+  else if(id==='W'){S.W=+t.value;draw()}
+  else return;
+  save();
+});
+panel.addEventListener('change',e=>{
+  const id=e.target.id;
+  if(id==='snap'||id==='nums'){push();S[id]=e.target.checked;draw();save()}
+  if(id==='file'&&e.target.files[0]){onFile(e.target.files[0]);e.target.value=''}
+});
+panel.addEventListener('click',e=>{
+  const b=e.target.closest('button');if(!b)return;
+  if(b.dataset.n)setN(+b.dataset.n);
+  else if(b.id==='clear'){push();S.m=S.m.map(r=>r.map(()=>0));renderAll();save();msg('Telling gewist. De takken staan er nog.')}
+  else if(b.id==='demo'){push();S=sample();renderAll();save();msg('Voorbeeldtelling geladen. Vervang ze door je eigen cijfers.')}
+  else if(b.id==='tpl')copy(csvTemplate(),'CSV-sjabloon gekopieerd. Plak het in Excel of een teksteditor.');
+  else if(b.id==='jcopy')copy(JSON.stringify(S),'Projecttekst gekopieerd.');
+  else if(b.id==='jload')loadJSON($('json').value);
+});
+$('undo').addEventListener('click',undo);
+addEventListener('keydown',e=>{if((e.ctrlKey||e.metaKey)&&e.key==='z'&&!e.target.matches('input,textarea')){e.preventDefault();undo()}});
+$('exp').addEventListener('click',exportImg);
+$('close').addEventListener('click',()=>$('dlg').close());
+$('csvg').addEventListener('click',()=>copy(svgString(),'SVG-code gekopieerd.'));
+$('dsvg').addEventListener('click',()=>saveFile(fname('svg'),new Blob([lastSVG],{type:'image/svg+xml'})));
+$('dpng').addEventListener('click',()=>{if(lastPNG)saveFile(fname('png'),lastPNG);else msg('De afbeelding wordt nog gemaakt, probeer zo opnieuw.')});
+$('jdl').addEventListener('click',()=>saveFile(fname('json'),new Blob([JSON.stringify(S,null,1)],{type:'application/json'})));
+
+/* ---------- views ---------- */
+function show(v){
+  $('vStart').hidden=v!=='start';$('vMap').hidden=v!=='map';$('vEdit').hidden=v!=='edit';
+  if(v==='map')ensureMap().then(m=>m&&setTimeout(()=>m.invalidateSize(),50));
+  window.scrollTo(0,0);
+}
+$('goMap').addEventListener('click',()=>show('map'));
+$('goDraw').addEventListener('click',()=>{show('edit');if(!hist.length&&!S.loc)msg('Kies het aantal takken en sleep ze naar de juiste richting. De telling hieronder is een voorbeeld.')});
+$('restart').addEventListener('click',()=>show('start'));
+$('toMap').addEventListener('click',()=>show('map'));
+$('mapBack').addEventListener('click',()=>show('start'));
+
+/* ---------- OpenStreetMap ---------- */
+const LJS='https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js',LCSS='https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css';
+const EPS=['https://overpass-api.de/api/interpreter','https://overpass.kumi.systems/api/interpreter'];
+const HW='motorway|trunk|primary|secondary|tertiary|unclassified|residential|living_street|road|motorway_link|trunk_link|primary_link|secondary_link|tertiary_link';
+const HWN={motorway:'Autosnelweg',trunk:'Autoweg',primary:'Hoofdweg',secondary:'Secundaire weg',tertiary:'Lokale weg',residential:'Woonstraat',living_street:'Woonerf'};
+const BLOCK='De kaart en het opzoeken van adressen hebben toegang tot OpenStreetMap nodig, en die wordt hier geblokkeerd. In de voorvertoning in Claude kan dat niet; op je eigen website (bv. GitHub Pages) werkt het wel. Kies intussen "Zelf tekenen".';
+let map=null,candLayer=null,addrLabel='',mapP=null;
+const mmsg=t=>{$('mmsg').textContent=t};
+function loadJS(src){return new Promise((ok,ko)=>{const s=document.createElement('script');s.src=src;s.onload=ok;s.onerror=ko;document.head.appendChild(s)})}
+function ensureMap(){
+  return mapP||(mapP=(async()=>{
+    if(!window.L){const l=document.createElement('link');l.rel='stylesheet';l.href=LCSS;document.head.appendChild(l);await loadJS(LJS)}
+    map=L.map('map').setView(S.loc?[S.loc.lat,S.loc.lon]:[50.85,4.4],S.loc?18:8);
+    let errs=0;
+    L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>-bijdragers'})
+      .on('tileerror',()=>{if(++errs===4)mmsg(BLOCK)}).addTo(map);
+    candLayer=L.layerGroup().addTo(map);
+    map.on('click',e=>{if(map.getZoom()<15){map.setView(e.latlng,17);mmsg('Ingezoomd. Tik nu op het kruispunt.');return}findAround(e.latlng.lat,e.latlng.lng,90,true)});
+    return map;
+  })().catch(()=>{mapP=null;mmsg('De kaart kon niet laden. Controleer je internetverbinding.');return null}));
+}
+const dist=(a,b)=>Math.hypot((b.lon-a.lon)*Math.cos(a.lat*Math.PI/180)*111320,(b.lat-a.lat)*110540);
+const sAng=(a,b)=>Math.atan2(-(b.lat-a.lat)*110540,(b.lon-a.lon)*Math.cos(a.lat*Math.PI/180)*111320)*180/Math.PI;
+const compass=a=>['N','NO','O','ZO','Z','ZW','W','NW'][Math.round(brg(a)/45)%8];
+async function overpass(lat,lon,r){
+  const q=`[out:json][timeout:25];way(around:${Math.round(r)},${lat.toFixed(6)},${lon.toFixed(6)})[highway~"^(${HW})$"];out body;>;out skel qt;`;
+  let blocked=true;
+  for(const ep of EPS){
+    try{const res=await fetch(ep,{method:'POST',body:'data='+encodeURIComponent(q),headers:{'Content-Type':'application/x-www-form-urlencoded'}});blocked=false;if(res.ok)return await res.json()}catch(e){}
+  }
+  const err=Error('overpass');err.blocked=blocked;throw err;
+}
+function armsAt(o,list,N){
+  const arms=[];
+  for(const[w,k]of list)for(const dir of[-1,1]){
+    let m=k+dir,prev=o,p=null,d=0;
+    while(m>=0&&m<w.nodes.length){const n=N.get(w.nodes[m]);if(!n)break;d+=dist(prev,n);p=n;prev=n;if(d>=35)break;m+=dir}
+    if(!p||dist(o,p)<1)continue;
+    const t=w.tags||{};arms.push({a:norm(sAng(o,p)),name:t.name||t.ref||'',hw:t.highway||''});
+  }
+  const out=[];
+  for(const a of arms){const m=out.find(b=>angDist(b.a,a.a)<20);if(m){if(!m.name&&a.name)m.name=a.name}else out.push({...a})}
+  return out.sort((x,y)=>brg(x.a)-brg(y.a));
+}
+function analyse(data){
+  const N=new Map(),use=new Map(),out=[];
+  for(const e of data.elements||[])if(e.type==='node')N.set(e.id,e);
+  for(const w of data.elements||[])if(w.type==='way'&&w.nodes)w.nodes.forEach((id,k)=>{if(!use.has(id))use.set(id,[]);use.get(id).push([w,k])});
+  for(const[id,list]of use){
+    const o=N.get(id);if(!o)continue;
+    let deg=0;for(const[w,k]of list){if(k>0)deg++;if(k<w.nodes.length-1)deg++}
+    if(deg<3)continue;
+    const arms=armsAt(o,list,N);
+    if(arms.length>=3&&arms.length<=8)out.push({lat:o.lat,lon:o.lon,arms});
+  }
+  return out;
+}
+const baseNames=c=>c.arms.map(a=>a.name||HWN[a.hw]||'Weg');
+async function findAround(lat,lon,r,auto){
+  mmsg('Kruispunten zoeken…');
+  let data;
+  try{data=await overpass(lat,lon,r)}catch(e){mmsg(e.blocked?BLOCK:'Het opzoeken van de wegen lukte niet. Probeer het zo opnieuw.');return}
+  const cands=analyse(data);candLayer.clearLayers();
+  if(!cands.length){mmsg('Hier vond ik geen kruispunt met 3 tot 8 takken. Tik iets verder of zoom uit en zoek opnieuw.');return}
+  for(const c of cands)L.circleMarker([c.lat,c.lon],{radius:9,color:'#0b0b0b',weight:2.5,fillColor:'#b8f5d0',fillOpacity:1,bubblingMouseEvents:false})
+    .bindTooltip([...new Set(baseNames(c))].join(' / ')+' ('+c.arms.length+' takken)').on('click',()=>pick(c)).addTo(candLayer);
+  if(auto){const p={lat,lon};const best=cands.reduce((a,b)=>dist(p,a)<=dist(p,b)?a:b);if(dist(p,best)<=r){pick(best);return}}
+  mmsg(cands.length===1?'1 kruispunt gevonden. Tik op het bolletje om het over te nemen.':cands.length+' kruispunten gevonden. Tik op een bolletje om het over te nemen.');
+}
+function pick(c){
+  const base=baseNames(c),names=base.map((b,i)=>base.filter(x=>x===b).length>1?b+' '+compass(c.arms[i].a):b);
+  push();
+  S.arms=c.arms.map((a,i)=>({name:names[i],a:a.a}));
+  S.m=S.arms.map(()=>S.arms.map(()=>0));
+  const named=[...new Set(c.arms.map(a=>a.name).filter(Boolean))];
+  S.sub='';S.title=named.length?named.slice(0,3).join(' – '):'Kruispunt';
+  S.loc={lat:c.lat,lon:c.lon,label:addrLabel||`${c.lat.toFixed(5)}, ${c.lon.toFixed(5)}`};
+  addrLabel='';renderAll();save();show('edit');
+  msg(`Kruispunt met ${S.arms.length} takken overgenomen uit OpenStreetMap. Vul de telling in of sleep een tak bij als de vorm niet klopt.`);
+}
+$('sform').addEventListener('submit',async e=>{
+  e.preventDefault();const q=$('addr').value.trim();if(!q)return;
+  const m=await ensureMap();if(!m)return;
+  mmsg('Adres zoeken…');$('results').innerHTML='';
+  let res;
+  try{const r=await fetch('https://nominatim.openstreetmap.org/search?format=jsonv2&limit=6&accept-language=nl&q='+encodeURIComponent(q));if(!r.ok)throw Error('http');res=await r.json()}
+  catch(err){mmsg(err instanceof TypeError?BLOCK:'Adres zoeken lukte niet. Probeer het zo opnieuw.');return}
+  if(!res.length){mmsg('Geen adres gevonden. Probeer straat en gemeente.');return}
+  const go=x=>{$('results').innerHTML='';addrLabel=x.display_name.split(',').slice(0,3).join(',').trim();map.setView([+x.lat,+x.lon],18);findAround(+x.lat,+x.lon,200,false)};
+  if(res.length===1){go(res[0]);return}
+  $('results').innerHTML=res.map((x,i)=>`<li><button type="button" data-r="${i}">${esc(x.display_name)}</button></li>`).join('');
+  $('results').onclick=ev=>{const b=ev.target.closest('[data-r]');if(b)go(res[+b.dataset.r])};
+  mmsg('Kies het juiste adres.');
+});
+$('scanView').addEventListener('click',async()=>{
+  const m=await ensureMap();if(!m)return;
+  if(m.getZoom()<15){mmsg('Zoom eerst verder in op de buurt van het kruispunt.');return}
+  const c=m.getCenter(),b=m.getBounds();
+  const r=Math.min(400,dist({lat:c.lat,lon:c.lng},{lat:b.getNorth(),lon:c.lng}));
+  findAround(c.lat,c.lng,r,false);
+});
+
+function start(d){
+  const fromHot=d&&valid(d.S)?clean(d.S):null,ls=loadLS();
+  S=fromHot||ls||sample();
+  renderAll();save();
+  show(fromHot||ls?'edit':'start');
+  window.claude?.hot?.snapshot?.(()=>({S}));
+}
+const hot=window.claude?.hot;
+hot?.ready?hot.ready(start):start(hot?.data??{});
+}
+</script>
+</body>
+</html>
