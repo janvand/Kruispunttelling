@@ -255,7 +255,17 @@ function draw(){
   }
   const P=(i,a,r)=>[D[i].dx*r+D[i].rx*a,D[i].dy*r+D[i].ry*a];
   const Q=(j,b,r)=>[D[j].dx*r-D[j].rx*b,D[j].dy*r-D[j].ry*b];
-  const back=(p,i)=>[p[0]-D[i].dx*K,p[1]-D[i].dy*K];
+  /* Bochtcontrolepunten: de bocht volgt een boog via het snijpunt van de rijrichtingen (zoals een voertuig), met terugval voor rechtdoor en keren */
+  const bend=(p,i,q,j)=>{
+    const u=[-D[i].dx,-D[i].dy],w=[D[j].dx,D[j].dy],dx=q[0]-p[0],dy=q[1]-p[1];
+    const det=u[0]*w[1]-u[1]*w[0];
+    if(Math.abs(det)>.08){
+      const t=(dx*w[1]-dy*w[0])/det,s=(u[0]*dy-u[1]*dx)/det;
+      if(t>0&&s>0&&t<R0*3&&s<R0*3)return[[p[0]+u[0]*t*2/3,p[1]+u[1]*t*2/3],[q[0]-w[0]*s*2/3,q[1]-w[1]*s*2/3]];
+    }
+    const h=Math.max(Math.hypot(dx,dy)/3,K*.75);
+    return[[p[0]+u[0]*h,p[1]+u[1]*h],[q[0]-w[0]*h,q[1]-w[1]*h]];
+  };
   const f=p=>p[0].toFixed(1)+','+p[1].toFixed(1);
   const hw=W+gap+12,FONT='font-family="Inter, Arial, sans-serif"';
   let road='',lines='',flows='',nums='',labs='',hand='';
@@ -267,8 +277,10 @@ function draw(){
   road+=`<circle r="${R0.toFixed(1)}" fill="#ececec"/>`;
   for(let i=0;i<n;i++)for(let j=0;j<n;j++){
     const q=sl[i+'-'+j];if(!q)continue;
-    const p0=P(i,q.a0,R1),p1=P(i,q.a0,R0),q0=Q(j,q.b0,R0),q1=Q(j,q.b0,R1),q2=Q(j,q.b1,R1),q3=Q(j,q.b1,R0),p2=P(i,q.a1,R0),p3=P(i,q.a1,R1);
-    flows+=`<path data-f="${i}-${j}" d="M${f(p0)}L${f(p1)}C${f(back(p1,i))} ${f(back(q0,j))} ${f(q0)}L${f(q1)}L${f(q2)}L${f(q3)}C${f(back(q3,j))} ${f(back(p2,i))} ${f(p2)}L${f(p3)}Z" fill="${PAL[i]}" fill-opacity=".8" stroke="#fff" stroke-width=".8"/>`;
+    const wo=q.b1-q.b0,AH=Math.min(30,Math.max(10,wo*.85));
+    const p0=P(i,q.a0,R1),p1=P(i,q.a0,R0),q0=Q(j,q.b0,R0),q1=Q(j,q.b0,R1-AH),tp=Q(j,(q.b0+q.b1)/2,R1),q2=Q(j,q.b1,R1-AH),q3=Q(j,q.b1,R0),p2=P(i,q.a1,R0),p3=P(i,q.a1,R1);
+    const [c1,c2]=bend(p1,i,q0,j),[e1,e2]=bend(p2,i,q3,j);
+    flows+=`<path data-f="${i}-${j}" d="M${f(p0)}L${f(p1)}C${f(c1)} ${f(c2)} ${f(q0)}L${f(q1)}L${f(tp)}L${f(q2)}L${f(q3)}C${f(e2)} ${f(e1)} ${f(p2)}L${f(p3)}Z" fill="${PAL[i]}" fill-opacity=".8" stroke="#fff" stroke-width=".8" stroke-linejoin="round"/>`;
     const w=q.a1-q.a0;
     if(S.nums&&w>=10){
       const c=P(i,(q.a0+q.a1)/2,R0+(R1-R0)*.56);let r=((S.arms[i].a%360)+360)%360;if(r>90&&r<=270)r-=180;
