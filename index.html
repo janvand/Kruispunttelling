@@ -491,7 +491,7 @@ $('rdl').addEventListener('click',()=>saveFile(fname('json'),new Blob([JSON.stri
 $('rgo').addEventListener('click',()=>{
   try{localStorage.removeItem(KEY)}catch(e){}
   S=blank();hist=[];pending=null;$('undo').disabled=true;
-  $('addr').value='';$('results').innerHTML='';if(candLayer)candLayer.clearLayers();
+  $('addr').value='';$('results').innerHTML='';if(candLayer)candLayer.clearLayers();area=null;
   renderAll();msg('');$('rdlg').close();show('start');
 });
 $('toMap').addEventListener('click',()=>show('map'));
@@ -499,7 +499,8 @@ $('mapBack').addEventListener('click',()=>show('start'));
 
 /* ---------- OpenStreetMap ---------- */
 const LJS='https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js',LCSS='https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css';
-const EPS=['https://overpass-api.de/api/interpreter','https://overpass.kumi.systems/api/interpreter'];
+/* Overpass-servers: eerst de servers die gebruik door websites toelaten, de hoofdserver (traag, bedoeld voor losse opvragingen) als laatste */
+const EPS=['https://overpass.private.coffee/api/interpreter','https://maps.vk.com/osm/tools/overpass/api/interpreter','https://overpass-api.de/api/interpreter'];
 const HW='motorway|trunk|primary|secondary|tertiary|unclassified|residential|living_street|road|motorway_link|trunk_link|primary_link|secondary_link|tertiary_link';
 const HWN={motorway:'Autosnelweg',trunk:'Autoweg',primary:'Hoofdweg',secondary:'Secundaire weg',tertiary:'Lokale weg',residential:'Woonstraat',living_street:'Woonerf'};
 const BLOCK='De kaart en het opzoeken van adressen hebben toegang tot OpenStreetMap nodig, en die wordt hier geblokkeerd. In de voorvertoning in Claude kan dat niet; op je eigen website (bv. GitHub Pages) werkt het wel. Kies intussen "Zelf tekenen".';
@@ -532,20 +533,32 @@ function ensureMap(){
     map.attributionControl.addAttribution(OSMA);
     setTiles();
     candLayer=L.layerGroup().addTo(map);
-    map.on('click',e=>{if(map.getZoom()<15){map.setView(e.latlng,17);mmsg('Ingezoomd. Tik nu op het kruispunt.');return}findAround(e.latlng.lat,e.latlng.lng,90,true)});
+    map.on('click',e=>{if(map.getZoom()<15){map.setView(e.latlng,17);mmsg('Ingezoomd. Tik nu op het kruispunt.');return}clickAt(e.latlng.lat,e.latlng.lng)});
     return map;
   })().catch(()=>{mapP=null;mmsg('De kaart kon niet laden. Controleer je internetverbinding.');return null}));
 }
 const dist=(a,b)=>Math.hypot((b.lon-a.lon)*Math.cos(a.lat*Math.PI/180)*111320,(b.lat-a.lat)*110540);
 const sAng=(a,b)=>Math.atan2(-(b.lat-a.lat)*110540,(b.lon-a.lon)*Math.cos(a.lat*Math.PI/180)*111320)*180/Math.PI;
 const compass=a=>['N','NO','O','ZO','Z','ZW','W','NW'][Math.round(brg(a)/45)%8];
-async function overpass(lat,lon,r){
-  const q=`[out:json][timeout:25];way(around:${Math.round(r)},${lat.toFixed(6)},${lon.toFixed(6)})[highway~"^(${HW})$"];out body;>;out skel qt;`;
-  let blocked=true;
-  for(const ep of EPS){
-    try{const res=await fetch(ep,{method:'POST',body:'data='+encodeURIComponent(q),headers:{'Content-Type':'application/x-www-form-urlencoded'}});blocked=false;if(res.ok)return await res.json()}catch(e){}
-  }
-  const err=Error('overpass');err.blocked=blocked;throw err;
+function epOrder(){let f=null;try{f=localStorage.getItem('kps-ep')}catch(e){}return f&&EPS.includes(f)?[f,...EPS.filter(x=>x!==f)]:EPS}
+/* Vraagt de wegen op bij de snelste server: start bij de eerste, en als die na 3 s nog niet antwoordde ook bij de volgende. Het eerste geldige antwoord wint. */
+function overpass(lat,lon,r,onSlow){
+  const q=`[out:json][timeout:15];way(around:${Math.round(r)},${lat.toFixed(6)},${lon.toFixed(6)})[highway~"^(${HW})$"];out body;>;out skel qt;`;
+  const order=epOrder(),started=new Set(),ctrls=[];let fails=0,blocked=0,done=false;
+  return new Promise((resolve,reject)=>{
+    const tryEp=k=>{
+      if(done||k>=order.length||started.has(k))return;started.add(k);
+      const ep=order[k],c=new AbortController();ctrls.push(c);
+      const to=setTimeout(()=>c.abort(),20000);
+      const nxt=k<order.length-1?setTimeout(()=>{if(!done){onSlow&&onSlow();tryEp(k+1)}},3000):0;
+      fetch(ep,{method:'POST',body:'data='+encodeURIComponent(q),headers:{'Content-Type':'application/x-www-form-urlencoded'},signal:c.signal})
+        .then(async res=>{if(!res.ok)throw Error('http '+res.status);const j=await res.json();if(!Array.isArray(j.elements)||/error/i.test(j.remark||''))throw Error('serverfout');return j})
+        .then(j=>{clearTimeout(to);clearTimeout(nxt);if(done)return;done=true;ctrls.forEach(x=>x!==c&&x.abort());try{localStorage.setItem('kps-ep',ep)}catch(e){}resolve(j)})
+        .catch(e=>{clearTimeout(to);clearTimeout(nxt);if(done)return;if(e instanceof TypeError)blocked++;fails++;
+          if(fails>=order.length){done=true;const err=Error('overpass');err.blocked=blocked===order.length;reject(err)}else tryEp(k+1)});
+    };
+    tryEp(0);
+  });
 }
 function armsAt(o,list,N){
   const arms=[];
@@ -573,21 +586,43 @@ function analyse(data){
   return out;
 }
 const baseNames=c=>c.arms.map(a=>a.name||HWN[a.hw]||'Weg');
-async function findAround(lat,lon,r,auto){
-  mmsg('Kruispunten zoeken…');
-  let data;
-  try{data=await overpass(lat,lon,r)}catch(e){mmsg(e.blocked?BLOCK:'Het opzoeken van de wegen lukte niet. Probeer het zo opnieuw.');return}
-  const cands=analyse(data);candLayer.clearLayers();
+/* Eén keer de wegen van een gebied ophalen; klikken binnen dat gebied gebeurt daarna zonder nieuwe opvraging. */
+let area=null,busy=false;
+async function loadArea(lat,lon,r){
+  if(busy)return null;busy=true;
+  const t0=Date.now();let slow=false;
+  const tick=()=>mmsg(`Wegen ophalen uit OpenStreetMap… ${Math.round((Date.now()-t0)/1000)} s`+(slow?' (eerste server is traag, ik vraag het ook aan een andere)':''));
+  tick();const iv=setInterval(tick,1000);
+  try{
+    const data=await overpass(lat,lon,r,()=>{slow=true;tick()});
+    area={lat,lon,r,cands:analyse(data)};drawArea(data);return area;
+  }catch(e){mmsg(e.blocked?BLOCK:'De OpenStreetMap-servers zijn nu overbelast. Probeer het over een minuutje opnieuw.');return null}
+  finally{clearInterval(iv);busy=false}
+}
+function drawArea(data){
+  candLayer.clearLayers();
   const NN=new Map();for(const e of data.elements||[])if(e.type==='node')NN.set(e.id,[e.lat,e.lon]);
   for(const w of data.elements||[])if(w.type==='way'&&w.nodes){
     const ll=w.nodes.map(id=>NN.get(id)).filter(Boolean);
     if(ll.length>1)L.polyline(ll,{color:'#4a4a4a',weight:5,opacity:.55,interactive:false}).addTo(candLayer);
   }
-  if(!cands.length){mmsg('Hier vond ik geen kruispunt met 3 tot 8 takken. Tik iets verder of zoom uit en zoek opnieuw.');return}
-  for(const c of cands)L.circleMarker([c.lat,c.lon],{radius:9,color:'#0b0b0b',weight:2.5,fillColor:'#b8f5d0',fillOpacity:1,bubblingMouseEvents:false})
+  L.circle([area.lat,area.lon],{radius:area.r,color:'#22b56a',weight:1.5,fill:false,dashArray:'6 6',interactive:false}).addTo(candLayer);
+  for(const c of area.cands)L.circleMarker([c.lat,c.lon],{radius:9,color:'#0b0b0b',weight:2.5,fillColor:'#b8f5d0',fillOpacity:1,bubblingMouseEvents:false})
     .bindTooltip([...new Set(baseNames(c))].join(' / ')+' ('+c.arms.length+' takken)').on('click',()=>pick(c)).addTo(candLayer);
-  if(auto){const p={lat,lon};const best=cands.reduce((a,b)=>dist(p,a)<=dist(p,b)?a:b);if(dist(p,best)<=r){pick(best);return}}
-  mmsg(cands.length===1?'1 kruispunt gevonden. Tik op het bolletje om het over te nemen.':cands.length+' kruispunten gevonden. Tik op een bolletje om het over te nemen.');
+}
+function areaMsg(){
+  const n=area.cands.length;
+  mmsg(!n?'In dit gebied vond ik geen kruispunt met 3 tot 8 takken. Verschuif de kaart en zoek opnieuw.':(n===1?'1 kruispunt':n+' kruispunten')+' gevonden binnen de groene cirkel. Tik op een bolletje om het over te nemen.');
+}
+function nearest(lat,lon,max){
+  if(!area||!area.cands.length)return null;const p={lat,lon};
+  const b=area.cands.reduce((x,y)=>dist(p,x)<=dist(p,y)?x:y);return dist(p,b)<=max?b:null;
+}
+async function clickAt(lat,lon){
+  const inside=area&&dist({lat,lon},area)<=area.r-30;
+  if(!inside&&!await loadArea(lat,lon,250))return;
+  const c=nearest(lat,lon,60);
+  if(c)pick(c);else areaMsg();
 }
 function pick(c){
   const base=baseNames(c),names=base.map((b,i)=>base.filter(x=>x===b).length>1?b+' '+compass(c.arms[i].a):b);
@@ -607,8 +642,9 @@ $('sform').addEventListener('submit',async e=>{
   let res;
   try{const r=await fetch('https://nominatim.openstreetmap.org/search?format=jsonv2&limit=6&accept-language=nl&q='+encodeURIComponent(q));if(!r.ok)throw Error('http');res=await r.json()}
   catch(err){mmsg(err instanceof TypeError?BLOCK:'Adres zoeken lukte niet. Probeer het zo opnieuw.');return}
+  res=res.filter((x,i)=>res.findIndex(y=>y.display_name===x.display_name)===i);
   if(!res.length){mmsg('Geen adres gevonden. Probeer straat en gemeente.');return}
-  const go=x=>{$('results').innerHTML='';addrLabel=x.display_name.split(',').slice(0,3).join(',').trim();map.setView([+x.lat,+x.lon],18);findAround(+x.lat,+x.lon,200,false)};
+  const go=x=>{$('results').innerHTML='';addrLabel=x.display_name.split(',').slice(0,3).join(',').trim();map.setView([+x.lat,+x.lon],17);loadArea(+x.lat,+x.lon,300).then(a=>a&&areaMsg())};
   if(res.length===1){go(res[0]);return}
   $('results').innerHTML=res.map((x,i)=>`<li><button type="button" data-r="${i}">${esc(x.display_name)}</button></li>`).join('');
   $('results').onclick=ev=>{const b=ev.target.closest('[data-r]');if(b)go(res[+b.dataset.r])};
@@ -619,7 +655,7 @@ $('scanView').addEventListener('click',async()=>{
   if(m.getZoom()<15){mmsg('Zoom eerst verder in op de buurt van het kruispunt.');return}
   const c=m.getCenter(),b=m.getBounds();
   const r=Math.min(400,dist({lat:c.lat,lon:c.lng},{lat:b.getNorth(),lon:c.lng}));
-  findAround(c.lat,c.lng,r,false);
+  loadArea(c.lat,c.lng,r).then(a=>a&&areaMsg());
 });
 
 function start(d){
